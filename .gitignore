@@ -1,2 +1,4 @@
 extracted
 v5setup.bin
+.qemu-cache/
+*.core
