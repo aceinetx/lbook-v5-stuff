@@ -1,0 +1,30 @@
+firmware: 133169152 bytes (127.0 MB)
+header version='JKV5:V5.0120110309' vendor='Nankai University and TianJin Jinke Corp' data_blocks=126
+  block md5s ok=True header md5 ok=True
+carved kernel: 0x100000..0x300000 (2097152 bytes)
+carved rofs: 0x300000..0x617000 (3239936 bytes)
+carved rootfs: 0x900000..0x6684000 (98058240 bytes)
+carved logo: 0x7c00000..0x7d00000 (1048576 bytes)
+carved userdata: 0x7d00000..0x7f00000 (2097152 bytes)
+CramFS @ 0x300000: size=0x317000 flags=0x3 blocks=1757 files=477
+  extracted rofs: {'dir': 39, 'symlink': 307, 'file': 125, 'char-dev': 6} (superblock says 477 files)
+  rofs device nodes (not created, listed in manifest):
+    ('dev/console', 'char', 5, 1, '0o640', 0, 0, '0xa00')
+    ('dev/null', 'char', 1, 3, '0o640', 0, 0, '0xa18')
+    ('dev/tts/0', 'char', 204, 64, '0o640', 0, 0, '0xa70')
+    ('dev/tts/1', 'char', 204, 65, '0o640', 0, 0, '0xa84')
+    ('dev/ttySAC0', 'char', 204, 64, '0o640', 0, 0, '0xa40')
+    ('dev/ttySAC1', 'char', 204, 65, '0o640', 0, 0, '0xa58')
+CramFS @ 0x900000: size=0x5d84000 flags=0x3 blocks=39849 files=921
+  extracted rootfs: {'dir': 29, 'file': 832, 'symlink': 60} (superblock says 921 files)
+zImage gzip: at 0x103224, compressed 1053628 bytes -> 2250564 bytes
+wrote /home/aceinet/Projects/v5-firmware/extracted/kernel/vmlinux (2250564 bytes)
+initramfs gzip: at 0x13b80, compressed 134 bytes -> 512 bytes
+initramfs: extracted {'dir': 2, 'char-dev': 1} from cpio at vmlinux+0x13b80 (134 compressed -> 512 bytes, end +0x1e0)
+  initramfs device (not created, manifest only): ('dev/console', 'char', 5, 1, '0o600')
+logo partition: non-0xFF extent 0x8db7..0xea600 (923721 bytes)
+logo: wrote 2 x 600x800 8-bit greyscale images to /home/aceinet/Projects/v5-firmware/extracted/logo
+JFFS2: 20 nodes
+JFFS2: extracted 9 files to /home/aceinet/Projects/v5-firmware/extracted/userdata
+
+Done.

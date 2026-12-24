@@ -1,0 +1,1896 @@
+I have a firmware file for an electric book reader from 2010 (LBook v5). Apparently it runs Linux 2.6 so I was curious in what this firmware file could contain, or maybe even run executables on the device. So I ran binwalk on the firmware file but it only extracted this:
+% file $(find .)
+.: directory
+./v5setup.bin: data
+./extractions: directory
+./extractions/v5setup.bin: symbolic link to /home/aceinet/Downloads/v5setup-20100830/v5setup.bin
+./extractions/v5setup.bin.extracted: directory
+./extractions/v5setup.bin.extracted/103224: directory
+./extractions/v5setup.bin.extracted/103224/decompressed.bin.extracted: directory
+./extractions/v5setup.bin.extracted/103224/decompressed.bin.extracted/13F40: directory
+./extractions/v5setup.bin.extracted/103224/decompressed.bin.extracted/13F40/decompressed.bin.extracted: directory
+./extractions/v5setup.bin.extracted/103224/decompressed.bin.extracted/13F40/decompressed.bin.extracted/0: directory
+./extractions/v5setup.bin.extracted/103224/decompressed.bin.extracted/13F40/decompressed.bin.extracted/0/dev: directory
+./extractions/v5setup.bin.extracted/103224/decompressed.bin.extracted/13F40/decompressed.bin.extracted/0/dev/console: empty
+./extractions/v5setup.bin.extracted/103224/decompressed.bin.extracted/13F40/decompressed.bin.extracted/0/root: directory
+./extractions/v5setup.bin.extracted/103224/decompressed.bin.extracted/13F40/decompressed.bin: ASCII cpio archive (SVR4 with no CRC)
+./extractions/v5setup.bin.extracted/103224/decompressed.bin: data
+./extractions/v5setup.bin.extracted/7D00018: directory
+./extractions/v5setup.bin.extracted/7D00018/jffs2-root: directory
+./extractions/v5setup.bin.extracted/7D00018/jffs2-root/gprs-connect: ASCII text
+./extractions/v5setup.bin.extracted/7D00018/jffs2-root/gprs-disconnect: ASCII text
+./extractions/v5setup.bin.extracted/7D00018/jffs2-root/profile: ASCII text
+./extractions/v5setup.bin.extracted/7D00018/jffs2-root/chap-secrets: ASCII text
+./extractions/v5setup.bin.extracted/7D00018/jffs2-root/cdma-disconnect: ASCII text
+./extractions/v5setup.bin.extracted/7D00018/jffs2-root/gprs-options: ASCII text
+./extractions/v5setup.bin.extracted/7D00018/jffs2-root/cdma-options: ASCII text, with CRLF line terminators
+./extractions/v5setup.bin.extracted/7D00018/jffs2-root/chap-secrets-gprs: ASCII text
+./extractions/v5setup.bin.extracted/7D00018/jffs2-root/cdma-connect: ASCII text
+This is the binwalk command output:
+ /home/aceinet/Downloads/v5setup-20100830/extractions/v5setup.bin
+-----------------------------------------------------------------------------------------------------------------------------------------------------------
+DECIMAL HEXADECIMAL DESCRIPTION
+-----------------------------------------------------------------------------------------------------------------------------------------------------------
+1061412 0x103224 gzip compressed data, operating system: Unix, timestamp: 2010-06-11 07:54:38, total 
+ size: 1053855 bytes
+3145728 0x300000 CramFS filesystem, little endian, 477 files, total size: 3239936 bytes
+9437184 0x900000 CramFS filesystem, little endian, 937 files, total size: 86507520 bytes
+131072024 0x7D00018 JFFS2 filesystem, little endian, nodes: 19, total size: 2068 bytes
+-----------------------------------------------------------------------------------------------------------------------------------------------------------
+[+] Extraction of gzip data at offset 0x103224 completed successfully
+[-] Extraction of cramfs data at offset 0x300000 failed!
+[-] Extraction of cramfs data at offset 0x900000 failed!
+[+] Extraction of jffs2 data at offset 0x7D00018 completed successfully
+-----------------------------------------------------------------------------------------------------------------------------------------------------------
+ /home/aceinet/Downloads/v5setup-20100830/extractions/v5setup.bin.extracted/103224/decompressed.bin
+-----------------------------------------------------------------------------------------------------------------------------------------------------------
+DECIMAL HEXADECIMAL DESCRIPTION
+-----------------------------------------------------------------------------------------------------------------------------------------------------------
+81728 0x13F40 gzip compressed data, operating system: Unix, timestamp: 2009-11-24 06:50:43, total 
+ size: 133 bytes
+1866168 0x1C79B8 Linux version 2.6.21.5-cfs-v19 (maoyk@celling) (gcc version 4.0.0) #1119 Fri Jun 11 
+ 15:54:37 CST 2010, has symbol table: false
+1882336 0x1CB8E0 CRC32 polynomial table, little endian
+-----------------------------------------------------------------------------------------------------------------------------------------------------------
+[+] Extraction of gzip data at offset 0x13F40 completed successfully
+[#] Extraction of linux_kernel data at offset 0x1C79B8 declined
+-----------------------------------------------------------------------------------------------------------------------------------------------------------
+ /home/aceinet/Downloads/v5setup-20100830/extractions/v5setup.bin.extracted/103224/decompressed.bin.extracted/13F40/decompressed.bin
+-----------------------------------------------------------------------------------------------------------------------------------------------------------
+DECIMAL HEXADECIMAL DESCRIPTION
+-----------------------------------------------------------------------------------------------------------------------------------------------------------
+0 0x0 CPIO ASCII archive, file count: 3
+-----------------------------------------------------------------------------------------------------------------------------------------------------------
+[+] Extraction of cpio data at offset 0x0 completed successfully
+-----------------------------------------------------------------------------------------------------------------------------------------------------------
+My assumptions are that cramfs (the filesystem that failed extracting) contains most of the firmware files, but why doesn't it extract?
+Your assumption is probably correct: the two CramFS images at 0x300000 and 0x900000 are likely where most of the interesting firmware contents live.
+A few observations from your output:
+What the firmware appears to contain
+0x103224 gzip
+ └── decompressed.bin
+ ├── tiny initramfs (CPIO)
+ └── Linux kernel 2.6.21.5-cfs-v19
+The small CPIO archive contains only:
+/dev/console
+/root/
+which is typical of an early boot initramfs.
+Then the main firmware image contains:
+OffsetTypeLikely purpose0x103224gzipKernel image0x300000CramFSRoot filesystem or recovery filesystem0x900000CramFSMain application filesystem0x7D00018JFFS2Writable configuration partition
+The JFFS2 contents (chap-secrets, gprs-connect, etc.) look like user-writable configuration files, not the actual OS.
+Why Binwalk might fail extracting CramFS
+Binwalk's filesystem detection is usually more reliable than its extraction.
+Common reasons:
+1. Old CramFS variant
+This firmware is from 2010 and uses a Linux 2.6.21 kernel.
+Many embedded vendors used:
+patched CramFSvendor-specific compressionendian variationsmodified superblocksBinwalk may recognize the header but fail when invoking its extractor.
+2. Binwalk doesn't have the needed external tool
+Check:
+bash
+which cramfsck
+which mount.cramfs
+or
+bash
+cramfsck -V
+Older binwalk versions rely on external unpackers.
+3. Filesystem extends beyond firmware boundaries
+Sometimes Binwalk reports:
+CramFS filesystem, total size: X
+but the filesystem image isn't stored as a standalone image.
+Instead:
+[header][kernel][cramfs][another partition]
+and extraction tools expect a pure filesystem image.
+You may need to carve it manually.
+What I'd try next
+Extract the first CramFS image manually:
+bash
+dd if=v5setup.bin of=rootfs1.cramfs bs=1 skip=$((0x300000))
+Then:
+bash
+file rootfs1.cramfs
+and
+bash
+cramfsck -x rootfs1 rootfs1.cramfs
+or:
+bash
+mkdir mnt
+sudo mount -t cramfs -o loop rootfs1.cramfs mnt
+If mounting works, Binwalk's extractor is simply failing.
+Verify the filesystem size
+Binwalk reported:
+0x300000 CramFS total size: 3239936
+That's:
+bash
+3239936 = 0x3170A0
+So extract exactly that amount:
+bash
+dd if=v5setup.bin \
+ of=rootfs1.cramfs \
+ bs=1 \
+ skip=$((0x300000)) \
+ count=$((3239936))
+Likewise for the second filesystem:
+bash
+dd if=v5setup.bin \
+ of=rootfs2.cramfs \
+ bs=1 \
+ skip=$((0x900000)) \
+ count=$((86507520))
+Finding executables
+Once extracted, look for:
+bash
+find . -type f | xargs file
+You'll probably see something like:
+ELF 32-bit LSB executable, ARM
+or possibly:
+ELF 32-bit LSB executable, MIPS
+The kernel string:
+Linux version 2.6.21.5-cfs-v19
+doesn't reveal the CPU architecture.
+To determine it:
+bash
+strings decompressed.bin | grep -i arm
+strings decompressed.bin | grep -i mips
+or inspect the first executable you find:
+bash
+readelf -h binary
+Running your own code
+If you can extract the root filesystem, you may discover:
+update scriptsstartup scriptsSSH/Telnet servicesfirmware upgrade mechanismsMany e-readers of that era were surprisingly hackable. The most useful files to inspect are usually:
+/etc/init.d/*
+/etc/inittab
+/etc/rc*
+/sbin/init
+/usr/bin/*
+and any firmware update scripts.
+One thing that jumps out immediately is the huge second CramFS:
+0x900000 → size 86,507,520 bytes (~82 MB)
+For a 2010 e-reader that's enormous compared to the kernel, which strongly suggests it contains the ebook reader application, fonts, dictionaries, UI assets, and most user-space binaries. That's likely where the interesting reverse-engineering targets are.
+When I try to extract the copied filesystems it errors out with this:
+(I'm on arch so cramfsck is fsck.cramfs)
+% fsck.cramfs --extract=rootfs1 rootfs1.cramfs 
+fsck.cramfs: file extends past end of filesystem 
+fsck.cramfs: bad root offset (12) 
+% fsck.cramfs --extract=rootfs2 rootfs2.cramfs 
+fsck.cramfs: bad root offset (12) 
+Same thing for the mount: 
+% sudo mount -t cramfs -o loop rootfs2.cramfs mnt 
+mount: /home/aceinet/Downloads/v5setup-20100830/mnt: fsconfig() failed: MTD: Attempt to mount non-MTD device "/dev/loop0"; cramfs: bad root offset 12. 
+ dmesg(1) may have more information after failed mount system call. 
+% sudo mount -t cramfs -o loop rootfs1.cramfs mnt 
+mount: /home/aceinet/Downloads/v5setup-20100830/mnt: fsconfig() failed: MTD: Attempt to mount non-MTD device "/dev/loop0"; cramfs: bad root offset 12. 
+ dmesg(1) may have more information after failed mount system call.
+My guess is that binwalk reported a filesystem size smaller than it actually is, which is the cause for "file extends past end of file system". But I have no idea what's with the "interesting" one's bad root offset
+The bad root offset (12) error is a pretty strong clue that what Binwalk identified as "CramFS" is not actually a mountable CramFS image starting exactly at that offset.
+A few possibilities come to mind.
+First: inspect the supposed superblock
+Run:
+bash
+xxd -g1 -l 64 -s $((0x300000)) v5setup.bin
+and
+bash
+xxd -g1 -l 64 -s $((0x900000)) v5setup.bin
+A normal CramFS superblock starts with the magic:
+text
+45 3d cd 28
+(little-endian representation of 0x28cd3d45).
+The structure looks roughly like:
+c
+struct cramfs_super {
+ u32 magic;
+ u32 size;
+ u32 flags;
+ u32 future;
+ char signature[16]; // "Compressed ROMFS"
+ ...
+};
+If you don't see the magic at offset 0 of your carved image, Binwalk may have matched some other pattern inside a vendor header.
+Check what file says
+What does:
+bash
+file rootfs1.cramfs
+file rootfs2.cramfs
+report?
+If it merely says:
+text
+data
+then the filesystem isn't beginning where we think it is.
+Search for the actual magic
+Instead of trusting Binwalk's offset, search the firmware:
+bash
+grep -oba $'\x45\x3d\xcd\x28' v5setup.bin
+or:
+bash
+binwalk -R '\x45\x3d\xcd\x28' v5setup.bin
+You may discover something like:
+text
+3145728
+3146240
+9437184
+9437696
+where Binwalk found a structure near a real filesystem, but not exactly at its start.
+"bad root offset 12" is suspicious
+The root inode offset in CramFS is normally much larger than 12 bytes.
+That often happens when:
+the superblock fields are being interpreted incorrectly,endianness is wrong,data is compressed/encrypted,or you're reading a vendor-specific wrapper instead of a filesystem.For example, if the kernel uses a patched CramFS implementation, modern fsck.cramfs may parse the header incorrectly.
+The kernel version is a clue
+You found:
+text
+Linux 2.6.21.5-cfs-v19
+That cfs in the version string caught my eye.
+Many Chinese e-readers around 2008–2011 used chips from:
+JinkeHanlinNetronixSamsung S3C24xxIngenicand often carried vendor-patched kernels and filesystems.
+The device name "LBook V5" is especially interesting because it is a clone/rebrand of the Hanlin V5 family. Those devices were widely hacked.
+There's a decent chance the filesystem is not stock Linux CramFS.
+Most useful next step
+Could you show:
+bash
+binwalk -E v5setup.bin
+and
+bash
+xxd -g1 -l 128 -s $((0x300000)) v5setup.bin
+plus
+bash
+xxd -g1 -l 128 -s $((0x900000)) v5setup.bin
+The first 128 bytes at those offsets will probably tell us immediately whether:
+Binwalk found a real but non-standard CramFS,there's a vendor header before the filesystem,or Binwalk produced a false positive.My current bet is that these are vendor-patched filesystem images rather than ordinary mountable CramFS files, especially given that both images fail with exactly the same root-offset error. That's usually not what you'd see from a truncated extraction; it's what you'd see when the parser is interpreting the header incorrectly.
+So both xxd outputs show the expected magic string at the start:
+ % xxd -g1 -l 64 -s $((0x300000)) v5setup.bin
+00300000: 45 3d cd 28 00 70 31 00 03 00 00 00 00 00 00 00 E=.(.p1.........
+00300010: 43 6f 6d 70 72 65 73 73 65 64 20 52 4f 4d 46 53 Compressed ROMFS
+00300020: cb 4c ae 45 00 00 00 00 dd 06 00 00 dd 01 00 00 .L.E............
+00300030: 43 6f 6d 70 72 65 73 73 65 64 00 00 00 00 00 00 Compressed......
+ % xxd -g1 -l 64 -s $((0x900000)) v5setup.bin
+00900000: 45 3d cd 28 00 00 28 05 03 00 00 00 00 00 00 00 E=.(..(.........
+00900010: 43 6f 6d 70 72 65 73 73 65 64 20 52 4f 4d 46 53 Compressed ROMFS
+00900020: 33 27 80 8a 00 00 00 00 de 88 00 00 a9 03 00 00 3'..............
+00900030: 43 6f 6d 70 72 65 73 73 65 64 00 00 00 00 00 00 Compressed......
+And the grep output is also as expected:
+ % grep -oba $'\x45\x3d\xcd\x28' v5setup.bin !9810
+3145728:E=�(
+9437184:E=�(
+Just the two locations of the two filesystems, verify this in python:
+&gt;&gt;&gt; hex(3145728)
+'0x300000'
+&gt;&gt;&gt; hex(9437184)
+'0x900000'
+&gt;&gt;&gt; 
+There isn't a binwalk -R flag anymore though (probably deprecated), but this is what binwalk -a shows:
+---------------------------------------------------------------------------------------------
+DECIMAL HEXADECIMAL DESCRIPTION
+---------------------------------------------------------------------------------------------
+1061412 0x103224 gzip compressed data, 
+ operating system: 
+ Unix, timestamp: 
+ 2010-06-11 07:54:38, 
+ total size: 1053855 
+ bytes
+3145728 0x300000 CramFS filesystem, 
+ little endian, 477 
+ files, total size: 
+ 3239936 bytes
+9437184 0x900000 CramFS filesystem, 
+ little endian, 937 
+ files, total size: 
+ 86507520 bytes
+131072024 0x7D00018 JFFS2 filesystem, 
+ little endian, nodes: 
+ 19, total size: 2068 
+ bytes
+---------------------------------------------------------------------------------------------
+File command also shows valid identification:
+ % file rootfs1.cramfs
+rootfs1.cramfs: Linux Compressed ROM File System data, little endian size 3239936 version #2 sorted_dirs CRC 0x45ae4ccb, edition 0, 1757 blocks, 477 files
+ % file rootfs2.cramfs
+rootfs2.cramfs: Linux Compressed ROM File System data, little endian size 86507520 version #2 sorted_dirs CRC 0x8a802733, edition 0, 35038 blocks, 937 files
+binwalk -E calculated the file entropy into a png file, which shows that around 20000000 - 100000000 bytes have the most entropy
+I think that your "patched cramfs implementation" guess is correct in this case
+Yeah, with those headers, we can rule out a lot of possibilities.
+The superblocks look completely valid:
+text
+Magic: 0x28cd3d45
+Signature: "Compressed ROMFS"
+Flags: 0x00000003
+and file(1) is successfully parsing them too:
+text
+477 files, size 3239936
+937 files, size 86507520
+So:
+✅ Not a false positive
+✅ Not a shifted offset
+✅ Not a truncated extraction
+✅ Not encrypted (at least not at the filesystem level)
+The interesting part is this:
+text
+fsck.cramfs: bad root offset (12)
+Let's decode the relevant fields from the first superblock:
+text
+45 3d cd 28 magic
+00 70 31 00 size = 0x00317000
+03 00 00 00 flags
+00 00 00 00 future
+43 6f ...
+Notice something odd?
+A standard Linux CramFS superblock is 64 bytes long.
+The root inode immediately follows the superblock.
+A modern kernel/fsck expects the root inode to be located after the superblock, typically around offset 64 (0x40).
+But your parser thinks the root inode is at:
+text
+12
+which is inside the superblock itself.
+That's usually what happens when the inode layout differs from what the parser expects.
+This points strongly toward a vendor-modified CramFS.
+Around the Linux 2.4–2.6 embedded era there were several incompatible descendants:
+CramFS-LZMACramFS-XIPEnhanced CramFSVendor-specific forksMany embedded vendors patched both:
+text
+fs/cramfs/*
+and
+text
+scripts/cramfs/*
+inside their kernel trees.
+The resulting filesystem would mount fine on the device's kernel but fail on a stock Linux kernel.
+A clue is the kernel string:
+text
+Linux version 2.6.21.5-cfs-v19
+That isn't a mainstream kernel tag.
+The cfs almost certainly refers to the vendor platform tree rather than the Completely Fair Scheduler (which had already entered mainline).
+This suggests a heavily customized BSP.
+What I'd do next
+Look at the root inode manually.
+A normal CramFS root inode starts at offset 0x40.
+Dump it:
+bash
+xxd -g4 -l 64 rootfs1.cramfs
+and
+bash
+xxd -g4 -s 0x40 -l 64 rootfs1.cramfs
+If the bytes at 0x40 look like garbage from the perspective of modern cramfs tools, that's another confirmation.
+Try firmware-analysis tools outside the kernel
+Sometimes they support more variants than Linux itself.
+For example:
+bash
+7z l rootfs1.cramfs
+or
+bash
+sasquatch
+jefferson
+(not because they're the right filesystem, but because embedded firmware tools often have variant support that kernels don't).
+The most promising route
+Since you already have the kernel image:
+text
+Linux 2.6.21.5-cfs-v19
+I'd actually start looking for the vendor source tree.
+The LBook V5 is closely related to the Hanlin V5/Jinke V5 family. Back then, GPL compliance was spotty, but kernel sources often leaked or were released somewhere.
+If you can find the exact kernel source corresponding to:
+text
+2.6.21.5-cfs-v19
+then searching for:
+c
+struct cramfs_inode
+or:
+c
+CRAMFS
+inside that tree may immediately reveal a custom filesystem format.
+Another very useful experiment
+Run:
+bash
+strings rootfs1.cramfs | head -100
+and especially:
+bash
+strings rootfs2.cramfs | grep /
+If it's merely a compression variant and not encrypted, pathnames are often still visible because CramFS stores metadata separately from compressed file contents.
+If you start seeing things like:
+text
+/bin/sh
+/etc/init.d
+/usr/bin
+then the filesystem structure is intact and we only need a compatible unpacker.
+If instead you see almost no pathnames at all, then we're probably dealing with a substantially modified format rather than just a different compression backend.
+At this point I'd put the odds around 80–90% that these are legitimate vendor-specific CramFS images generated by a modified mkcramfs from the device vendor's SDK, not corrupted filesystems. The fact that both images fail identically while their superblocks are perfectly valid is the giveaway.
+Alright, I understood why the parser can't read the filesystem, but why exactly does it expect the root inode to be at 12? I did some comparison between the file's header bytes and the cramfs_super structure in linux, and it seemed to be exactly the same layout - when I expected a __u8 name[16] field at 0x30, I found it there with valid data so why did the parser think it was different?
+About the kernel sources - I didn't find anything, there was only some chinese forums and someone asking on stack overflow how to debug this exact kernel with gdb
+The inode structure also seemed fine (correct me on this one, I'm not an expert in filesystem attributes)
+This is the program I wrote:
+```
+#include &lt;stdint.h&gt;
+#include &lt;stdio.h&gt;
+#define CRAMFS_MODE_WIDTH 16
+#define CRAMFS_UID_WIDTH 16
+#define CRAMFS_SIZE_WIDTH 24
+#define CRAMFS_GID_WIDTH 8
+#define CRAMFS_NAMELEN_WIDTH 6
+#define CRAMFS_OFFSET_WIDTH 26
+struct cramfs_inode {
+ uint32_t mode : CRAMFS_MODE_WIDTH, uid : CRAMFS_UID_WIDTH;
+ /* SIZE for device files is i_rdev */
+ uint32_t size : CRAMFS_SIZE_WIDTH, gid : CRAMFS_GID_WIDTH;
+ /* NAMELEN is the length of the file name, divided by 4 and
+ rounded up. (cramfs doesn't support hard links.) */
+ /* OFFSET: For symlinks and non-empty regular files, this
+ contains the offset (divided by 4) of the file data in
+ compressed form (starting with an array of block pointers;
+ see README). For non-empty directories it is the offset
+ (divided by 4) of the inode of the first file in that
+ directory. For anything else, offset is zero. */
+ uint32_t namelen : CRAMFS_NAMELEN_WIDTH, offset : CRAMFS_OFFSET_WIDTH;
+};
+int main() {
+ unsigned char bytes[] = {0XED, 0X41, 0XE8, 0X03, 0X28, 0X00, 0X00,
+ 0X00, 0XE8, 0X00, 0X00, 0X00, 0X00}; /* Taken from rootfs2.cramfs at location 0x40 with size 12 */
+ struct cramfs_inode *inode = (struct cramfs_inode *)bytes;
+ printf("mode = %d\n", inode-&gt;mode);
+ printf("uid = %d\n", inode-&gt;uid);
+ printf("size = %d\n", inode-&gt;size);
+ printf("gid = %d\n", inode-&gt;gid);
+ printf("namelen = %d\n", inode-&gt;namelen);
+ printf("offset = %d\n", inode-&gt;offset);
+}
+```
+And the output that it gave me:
+```
+mode = 16877
+uid = 1000
+size = 40
+gid = 0
+namelen = 40
+offset = 3
+```
+(Note: as I was reading I made sense of that error fsck.cramfs emitted - the cramfs_inode comment states that the offset is divided by 4, by multiplying the offset variable my program outputted we get 12 - the invalid offset)
+Other tools like 7-zip can't read the filesystem as well, here's the 7z output for example:
+```
+7-Zip 26.01 (x64) : Copyright (c) 1999-2026 Igor Pavlov : 2026-04-27
+ 64-bit locale=en_US.UTF-8 Threads:4 OPEN_MAX:4096, ASM
+Scanning the drive for archives:
+1 file, 86507520 bytes (83 MiB)
+Listing archive: rootfs2.cramfs
+ERROR: rootfs2.cramfs : rootfs2.cramfs
+Open ERROR: Cannot open the file as [CramFS] archive
+ERRORS:
+Is not archive
+Errors: 1
+```
+The strings tool also shows correct file paths of binaries that I'd expect a book reader to be using like java, lockscreen, mp3player and other linux utilities, as well as resources, images, fonts etc...
+I think you've actually uncovered the key clue yourself.
+The important part is not that the superblock differs. The superblock appears to be perfectly standard. The problem is that the inode interpretation differs.
+Let's decode your root inode manually.
+Bytes at 0x40:
+text
+ed 41 e8 03
+28 00 00 00
+e8 00 00 00
+Interpreted as a standard Linux cramfs inode:
+c
+mode = 0x41ed = 16877 = S_IFDIR | 0755
+uid = 1000
+size = 40
+gid = 0
+namelen = 40
+offset = 3
+which yields:
+text
+offset * 4 = 12
+and that's exactly where the parser gets its complaint.
+Why this is impossible
+For a root directory inode:
+text
+offset = location of first child inode
+The first child inode must be somewhere after the superblock.
+Your superblock is:
+text
+64 bytes = 0x40
+Therefore:
+text
+offset &gt;= 0x40 / 4 = 16
+must hold.
+But you got:
+text
+offset = 3
+which points inside the superblock itself.
+No valid cramfs image should do that.
+The really interesting part
+Look at the values:
+text
+mode = 16877
+uid = 1000
+size = 40
+gid = 0
+Those are all extremely plausible.
+The only nonsense value is:
+text
+offset = 3
+That suggests we're not completely misaligned.
+If we were reading the wrong bytes entirely, everything would be garbage.
+Instead:
+mode looks rightuid looks rightsize looks rightgid looks rightonly the third 32-bit word decodes incorrectly.
+That's suspicious.
+Bitfield layout is not portable
+One thing worth noting:
+c
+struct cramfs_inode {
+ uint32_t size : 24;
+ uint32_t gid : 8;
+ uint32_t namelen : 6;
+ uint32_t offset : 26;
+};
+is a Linux kernel structure.
+The exact ordering of bitfields inside a word is implementation-defined.
+Linux's cramfs code and userspace tools are compiled with assumptions matching GCC for the target architecture.
+Your test program is relying on your host compiler's bitfield layout.
+So your program proving:
+text
+offset = 3
+is suggestive but not conclusive.
+I'd manually decode the last word.
+You have:
+text
+e8 00 00 00
+which is:
+text
+0x000000e8
+Binary:
+text
+11101000
+Now ask:
+Should the low 6 bits be namelen?
+Or should the high 6 bits be namelen?
+Different implementations have historically assumed different layouts.
+Let's try the opposite interpretation
+Current decode:
+text
+namelen = 40
+offset = 3
+because:
+text
+0xe8 &gt;&gt; 6 = 3
+If the bitfield order is reversed:
+text
+offset = 0xe8
+namelen = 0
+Then:
+text
+offset * 4 = 928
+which is perfectly plausible.
+A child inode at offset 928 is entirely reasonable.
+This is the strongest hypothesis so far
+I suspect these images were built with a cramfs implementation whose bitfield packing differs from what modern Linux tools expect.
+That would explain:
+valid superblockvalid file countvalid filesystem sizevalid stringsvalid directory namescompletely broken inode traversalidentical failure in every modern toolbecause every tool is making the same assumption about the inode layout.
+Quick experiment
+Dump a few inodes after the root:
+bash
+xxd -g4 -s 0x40 -l 128 rootfs2.cramfs
+If the inode words repeatedly look like:
+text
+.... ....
+.... ....
+e8 00 00 00
+or similar small values in that third word, then interpreting the low 6 bits as namelen will keep producing absurd offsets.
+If interpreting the word as:
+text
+offset = low 26 bits
+namelen = high 6 bits
+suddenly yields offsets hundreds or thousands of bytes into the filesystem, you've essentially proven the format differs only by bitfield ordering.
+Another thing I'd check
+Since the firmware contains a kernel image, search it for cramfs strings:
+bash
+strings decompressed.bin | grep -i cram
+or even:
+bash
+grep -a -i cram decompressed.bin
+If the vendor patched cramfs, there may be telltale strings like:
+text
+cramfs-lzma
+mkcramfs
+cramfs_read_super
+or version tags.
+At this point my leading theory is no longer "custom compression". It's a cramfs fork whose inode bitfield layout differs from the one modern tools assume, because your root inode bytes are almost valid except for the field that depends on bitfield packing. That's exactly the kind of incompatibility that would make every stock parser reject the filesystem immediately while still letting signature scanners identify it as CramFS.
+I think your hypothesis is actually correct, I've experimented and concluded the same thing, from now on I've thought of 2 paths to go, which of these seem more plausible?
+- Recompile fsck.cramfs, but reorder namelen and offset fields (doing that in my program produced reasonable values)
+- Patch the cramfs image by reordering bits in the inode structure
+By the way, this is what strings decompressed.bin produced:
+ % strings decompressed.bin | grep -i cram !9871
+noinitrd root=/dev/mtdblock2 rootfstype=cramfs init=/linuxrc console=ttySAC0 mem=32M
+cramfs
+&lt;3&gt;cramfs: wrong magic
+&lt;3&gt;cramfs: unsupported filesystem features
+&lt;3&gt;cramfs: root is not a directory
+&lt;6&gt;cramfs: empty filesystem
+&lt;3&gt;cramfs: bad root offset %lu
+&lt;3&gt;cramfs: bad compressed blocksize %u
+Seems like the filesystem was created without any of these tools, but rather an initrd related tool
+Also all the inodes' offsets seem to start with hex E8 or a similar value, which means the issue persists throughout the whole filesystem
+At this point I'd strongly favor patching the parser, not the image.
+Here's why.
+Evidence that the image is internally consistent
+You now have several independent clues:
+Superblock is valid.file reads the filesystem metadata correctly.Pathnames are visible in strings.Both filesystems fail identically.Reversing the bitfield interpretation produces sensible offsets.Many inode entries appear to have the same "wrong" pattern.If the image were corrupted, you'd expect inconsistencies. Instead, everything points to a coherent filesystem format that modern tools are misinterpreting.
+That means the image is probably the ground truth.
+Why patching the image is risky
+Suppose you write a converter:
+text
+vendor cramfs -&gt; standard cramfs
+You'd need to rewrite every inode in the filesystem.
+The danger is that you don't yet know whether:
+only namelen and offset are swapped,other bitfields differ too,directory traversal rules changed,compression metadata changed.You could spend a lot of effort transforming the image only to discover later that the next structure is also vendor-specific.
+Why patching fsck.cramfs is attractive
+You already have a hypothesis:
+c
+uint32_t offset : 26;
+uint32_t namelen : 6;
+instead of:
+c
+uint32_t namelen : 6;
+uint32_t offset : 26;
+That's probably a one-line change.
+If it works, you'll immediately know because:
+bash
+fsck.cramfs --extract=rootfs rootfs2.cramfs
+will start traversing directories.
+You preserve the original image and learn more about the format.
+The really interesting possibility
+There's a historical reason this might exist.
+Look at the original kernel code.
+Many old filesystems defined structures using C bitfields and then wrote those structures directly to disk.
+Something like:
+c
+struct cramfs_inode {
+ unsigned int namelen:6;
+ unsigned int offset:26;
+};
+The kernel and mkcramfs were compiled by the same compiler for the same architecture, so nobody noticed.
+Later, when somebody reimplemented the parser elsewhere, they assumed a particular bit ordering.
+If the firmware vendor built mkcramfs with a different compiler or architecture assumptions than modern Linux tools expect, you get exactly the behavior you're seeing.
+An experiment I'd run before touching anything
+Take one inode word:
+text
+e8 00 00 00
+Interpret it both ways.
+Current parser:
+text
+namelen = 40
+offset = 3
+Alternative parser:
+text
+offset = 232
+namelen = 0
+Now check where offset 232 points:
+bash
+xxd -g1 -s 232 -l 64 rootfs2.cramfs
+If that location looks like the start of another inode, you've got very strong evidence.
+Even better:
+bash
+xxd -g1 -s $((232 * 4)) -l 64 rootfs2.cramfs
+depending on whether the stored value is already divided by 4.
+If one of those lands on plausible inode data, the case is almost closed.
+About the kernel strings
+This line is actually useful:
+text
+root=/dev/mtdblock2 rootfstype=cramfs
+It tells us the running kernel believed this filesystem was ordinary enough to mount with:
+text
+rootfstype=cramfs
+not:
+text
+rootfstype=myvendorcramfs
+or a separate module.
+That suggests the modification may be subtle rather than a completely new filesystem.
+The fact that the kernel contains:
+text
+cramfs: bad root offset %lu
+is also interesting because that's exactly the error you're getting from modern tools.
+If you can identify the kernel architecture (ARM, MIPS, etc.), it might be worth extracting the kernel and looking at cramfs_read_super() in the binary. Sometimes the comparison against the root offset is easy to spot in disassembly, and you can infer exactly what the vendor expected.
+What I'd do next
+Patch fsck.cramfs to swap namelen and offset.Try listing/extracting.If it gets farther than the root inode, you're on the right track.Only after successfully parsing a significant portion of the tree would I consider writing a filesystem converter.The nice thing about step 2 is that it's a very cheap experiment. If a one-line patch suddenly reveals /bin, /etc, /usr, and all those ebook-reader assets you're seeing in strings, you've effectively solved the format mystery.
+Interesting, I modified the fsck.cramfs tool in util-linux, but now it errors out with this:
+fsck.cramfs: bad root offset (928)
+Same thing happens with cramfs-tools/cramfsck:
+./cramfs-tools/cramfsck: bad root offset (928)
+This is the check that doesn't pass:
+```
+ if (!(super.flags &amp; CRAMFS_FLAG_SHIFTED_ROOT_OFFSET) &amp;&amp;
+ ((offset != sizeof(struct cramfs_super)) &amp;&amp;
+ (offset != PAD_SIZE + sizeof(struct cramfs_super))))
+ {
+ die(FSCK_UNCORRECTED, 0, "bad root offset (%lu)", offset);
+ }
+```
+I tried skipping this error just to see what happens and it errored out with "bad filename length" with this check:
+```
+ if ((pathlen + newlen) - strlen(newpath) &gt; 3) {
+ die(FSCK_UNCORRECTED, 0, "bad filename length");
+ }
+```
+That's actually a very valuable result.
+If swapping the bitfields changes the error from:
+text
+bad root offset (12)
+to:
+text
+bad root offset (928)
+then your modification is definitely affecting the parser in the way you intended.
+The question is whether 928 is actually correct.
+The root offset check is a huge hint
+Notice what modern fsck.cramfs expects:
+c
+offset == sizeof(struct cramfs_super)
+or
+c
+offset == sizeof(struct cramfs_super) + PAD_SIZE
+which is usually:
+text
+64
+or
+text
+76
+depending on variant.
+Your filesystem says:
+text
+928
+which is nowhere near either.
+That's not a corruption check. It's a format assumption.
+The parser is assuming the root directory entries begin immediately after the superblock.
+Your image is claiming:
+text
+root inode data starts at 928
+which is perfectly reasonable in a filesystem that stores some metadata between the superblock and the first directory.
+So I wouldn't consider this evidence against your hypothesis at all.
+The really important question
+What exists at offset 928?
+Check:
+bash
+xxd -g4 -s 928 -l 64 rootfs2.cramfs
+and also:
+bash
+xxd -g1 -s 928 -l 128 rootfs2.cramfs
+If you see something that resembles another inode, you're getting somewhere.
+The "bad filename length" error is even more interesting
+This suggests traversal started.
+If you bypassed the root-offset check and reached:
+text
+bad filename length
+then the parser is no longer dying at the superblock.
+It's actually reading directory entries.
+That's progress.
+Why filename length fails
+In cramfs:
+c
+namelen
+doesn't store bytes.
+It stores:
+text
+(length + 3) / 4
+The actual filename length is reconstructed later.
+If the bitfield interpretation is still wrong, then:
+text
+namelen = 0
+or
+text
+namelen = 63
+can easily become absurd lengths.
+That would trigger:
+text
+bad filename length
+very quickly.
+I suspect the real issue
+Your current assumption is:
+c
+offset : 26;
+namelen : 6;
+But there are more possibilities.
+Suppose the original firmware builder used:
+text
+offset in upper 26 bits
+namelen in lower 6 bits
+but also wrote the word in big-endian bit order.
+Or:
+text
+offset in lower 26 bits
+namelen in upper 6 bits
+but the compiler packed differently.
+There are only a handful of possible arrangements.
+The fact that:
+text
+0x000000e8
+turned into a plausible offset is encouraging, but it doesn't prove the layout is correct.
+I'd stop patching fsck and inspect raw directory data
+The next step I'd take is to write a tiny parser.
+You've already written code for the inode.
+Expand it.
+Read:
+superblockroot inodeinode at offset 928filename bytes following itThen print:
+text
+mode
+size
+offset
+namelen
+for both interpretations.
+You don't need a full filesystem implementation.
+Just:
+c
+decode_inode_style_A()
+decode_inode_style_B()
+and compare the outputs.
+A very telling sanity check
+A valid directory inode should have:
+text
+mode = directory
+offset &gt; inode location
+size &gt; 0
+A valid regular file should have:
+text
+mode = regular file
+offset &gt; inode location
+A filename should have:
+text
+1 &lt;= length &lt;= 255
+If one interpretation consistently produces sane values while the other produces:
+text
+offset=3
+namelen=40
+then you've identified the correct layout.
+What I think is happening
+My confidence has actually gone up, not down.
+Why?
+Because after changing the bitfield order:
+text
+12 -&gt; 928
+The parser progressed to an entirely different validation stage.
+That's exactly what you'd expect if you're moving closer to the correct interpretation.
+If the modification were completely wrong, you'd usually get garbage much earlier (invalid mode bits, impossible sizes, impossible offsets, etc.).
+Instead, you're now failing on directory-entry semantics, which suggests the parser is walking real structures but still decoding at least one field incorrectly.
+I'd focus on manually decoding a few consecutive inodes around offset 928. I suspect you'll find one more layout difference hiding somewhere, and once that's fixed the filesystem may suddenly become readable.
+So I did some digging and came to the conclusion that trying to mess around with the cramfs format would take a long time, BUT I've found some interesting information, such as this script:
+v5copy.exe.fb2:
+```
+#!/bin/sh
+# clear file
+echo -n "" &gt; /mnt/v5info.txt;
+echo -e "uname -a\n" &gt;&gt; /mnt/v5info.txt;
+uname -a &gt;&gt; /mnt/v5info.txt;
+echo -e "\n\nmeminfo\n" &gt;&gt; /mnt/v5info.txt;
+cat /proc/meminfo &gt;&gt; /mnt/v5info.txt;
+echo -e "\n\ncpuinfo\n" &gt;&gt; /mnt/v5info.txt;
+cat /proc/cpuinfo &gt;&gt; /mnt/v5info.txt;
+echo -e "\n\ndmesg\n" &gt;&gt; /mnt/v5info.txt;
+dmesg &gt;&gt; /mnt/v5info.txt;
+#echo -e "\n\nsys contents\n" &gt;&gt; /mnt/v5info.txt;
+#ls -l /sys &gt;&gt; /mnt/v5info.txt;
+echo -e "\n\nls -laR /\n" &gt;&gt; /mnt/v5info.txt;
+ls -laR / &gt;&gt; /mnt/v5info.txt;
+```
+I found this on a OpenInkPot wiki through wayback machine. Apparently, the wiki says this filename confuses the FB2 reader to execute the file instead, which results in this file in /mnt/v5info.txt
+```
+uname -a
+Linux (none) 2.6.21.5-cfs-v19 #303 Thu Jul 9 10:19:59 CST 2009 armv5tejl unknown
+meminfo
+MemTotal: 30212 kB
+MemFree: 2328 kB
+Buffers: 6364 kB
+Cached: 12028 kB
+SwapCached: 0 kB
+Active: 9892 kB
+Inactive: 13452 kB
+SwapTotal: 0 kB
+SwapFree: 0 kB
+Dirty: 12 kB
+Writeback: 0 kB
+AnonPages: 4984 kB
+Mapped: 4008 kB
+Slab: 1716 kB
+SReclaimable: 624 kB
+SUnreclaim: 1092 kB
+PageTables: 216 kB
+NFS_Unstable: 0 kB
+Bounce: 0 kB
+CommitLimit: 15104 kB
+Committed_AS: 11460 kB
+VmallocTotal: 483328 kB
+VmallocUsed: 3664 kB
+VmallocChunk: 477180 kB
+cpuinfo
+Processor : ARM926EJ-S rev 5 (v5l)
+BogoMIPS : 199.47
+Features : swp half fastmult edsp java 
+CPU implementer : 0x41
+CPU architecture: 5TEJ
+CPU variant : 0x0
+CPU part : 0x926
+CPU revision : 5
+Cache type : write-back
+Cache clean : cp15 c7 ops
+Cache lockdown : format C
+Cache format : Harvard
+I size : 16384
+I assoc : 4
+I line length : 32
+I sets : 128
+D size : 16384
+D assoc : 4
+D line length : 32
+D sets : 128
+Hardware : SMDK2416
+Revision : 0000
+Serial : 0000000000000000
+dmesg
+Linux version 2.6.21.5-cfs-v19 (maoyk@celling) (gcc version 4.0.0) #303 Thu Jul 9 10:19:59 CST 2009
+CPU: ARM926EJ-S [41069265] revision 5 (ARMv5TEJ), cr=00053177
+Machine: SMDK2416
+```
+I don't have the device on my hands right now so I can't test it, but is this an actual "exploit"? Has there been any traces of the same technique being used on other devices of the same family?
+Yes — if that wiki description is accurate, I'd absolutely classify it as a real code-execution vulnerability, although by modern standards it's a fairly primitive one.
+What's especially interesting is that it doesn't sound like a memory-corruption exploit at all. It sounds more like:
+text
+User-controlled file → interpreted by application → passed to shell
+or
+text
+Reader application mistakes a script for a document and executes it
+which is closer to command injection or unsafe file handling than to something like a buffer overflow.
+The filename is the giveaway:
+text
+v5copy.exe.fb2
+An FB2 file is just an XML-based ebook format. The fact that a file with that name can be executed suggests one of a few possibilities:
+The reader checks for .exe anywhere in the filename.The reader strips only the last extension.The reader has a hidden "launch external application" feature.The reader uses a shell script somewhere that does something like:sh
+exec "$filename"
+after poor extension handling.
+The output is extremely valuable because it tells you a lot about the hardware:
+text
+ARM926EJ-S
+S3C2416
+32 MB RAM
+Linux 2.6.21.5-cfs-v19
+The Hardware: SMDK2416 line is particularly useful.
+That points to a Samsung S3C2416-based platform rather than MIPS or Ingenic.
+So if you ever do get the filesystem unpacked, you'll be looking for:
+text
+ELF 32-bit LSB executable, ARM, EABI
+binaries.
+The most interesting thing is that the script writes to:
+text
+/mnt/v5info.txt
+which implies:
+text
+/mnt
+is user-accessible storage.
+That's exactly the kind of place where vendors often implemented "autorun"-style update mechanisms.
+As for whether this was known elsewhere in the family: very likely.
+The LBook V5 is closely related to devices from the Hanlin/Jinke V5 line. There was a pretty active hacking community around those readers in the late 2000s, including the alternative firmware project OpenInkpot.
+The fact that you found this on an OpenInkpot wiki strongly suggests this wasn't a one-off discovery. It was probably being used as a practical way to gather diagnostics from stock devices.
+The script itself is telling:
+sh
+uname -a
+cat /proc/meminfo
+cat /proc/cpuinfo
+dmesg
+ls -laR /
+That's exactly what you'd write when you have shell execution and want to inventory an unfamiliar embedded Linux system.
+One thing I'd be curious about is whether the wiki called it an exploit at all.
+Historically, a lot of embedded devices had intentional-but-undocumented developer hooks. For example:
+special filenamesspecial directoriesupdate scriptsdiagnostic packagesSometimes the vendor left them in production firmware.
+If v5copy.exe.fb2 was a magic filename recognized by the firmware, that could actually be an undocumented feature rather than an accidental vulnerability.
+The distinction matters because:
+text
+Undocumented feature:
+ if filename == "v5copy.exe.fb2"
+ execute script
+Vulnerability:
+ any *.fb2 file can trigger execution
+The second is much more serious.
+Another clue comes from the shell script itself.
+It starts with:
+sh
+#!/bin/sh
+which means whatever mechanism is executing it is likely invoking it directly as a file.
+That implies:
+the script itself is stored on the ebook filesystem,executable permissions are probably ignored or forced,and a shell is available on the device.That's a surprisingly powerful primitive for a consumer e-reader from 2009–2010.
+From a reverse-engineering perspective, if you eventually get the device back in your hands, I'd be more interested in tracing how v5copy.exe.fb2 gets executed than in finishing the cramfs parser immediately.
+Because if that execution path still exists in your firmware version, you've already got a route to run your own code on the device without modifying the firmware image at all.
+That's often a much faster path to understanding an embedded system than trying to completely reconstruct its root filesystem offline. The script you found is effectively evidence that someone, at least on some firmware revisions of this family, already had arbitrary shell script execution from user-accessible storage.
+I found another discussion, specifically on hacking this exact device so there are some messages useful:
+"My iriver Story can run arbitrary SH scripts from a flash drive. You just need to put them in a directory with a specific name. I even wrote a terminal emulator for it. If anyone's interested, the code is at https://github.com/ArtifTh/einkterm. In theory, it should run on this device too." (The original message is in Russian so I translated it) - any known attempts to use it on a devices of one family?
+I also found this really interesting C code:
+```
+/*
+ * mkv3update.c -- Hanlin V3 firmware builder.
+ *
+ * Part of OpenInkpot project (http://openinkpot.org/)
+ *
+ * (c) 2007 Yauhen Kharuzhy &lt;jekhor@gmail.com&gt;
+ * (c) 2008 Mikhail Gusarov &lt;dottedmag@dottedmag.net&gt;
+ * (c) 2009 Vadim Lopatin &lt;buggins@coolreader.org&gt;
+ *
+ * This program is free software; you can redistribute it and/or modify it under
+ * the terms of the GNU General Public License as published by the Free Software
+ * Foundation; either version 2 of the License, or version 3 of the License.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ * FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+ * details.
+ *
+ * You should have received a copy of the GNU General Public License along with
+ * this program; if not, write to the Free Software Foundation, Inc., 51
+ * Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+#include &lt;stdint.h&gt;
+#include &lt;sys/stat.h&gt;
+#include &lt;sys/types.h&gt;
+#include &lt;fcntl.h&gt;
+#include &lt;unistd.h&gt;
+#include &lt;sys/mman.h&gt;
+#include &lt;string.h&gt;
+#include &lt;time.h&gt;
+#include &lt;linux/byteorder/little_endian.h&gt;
+#ifdef HAVE_CONFIG_H
+# include "config.h"
+#endif
+#include "md5.h"
+#define PROGNAME "mkv3update"
+typedef struct
+{
+ const char* name;
+ const char* description;
+ int offset; /* in blocks */
+ int size; /* in blocks */
+} partition_t;
+const partition_t v3_orig_partitions[] = 
+{
+ /* 0th block is the badblocks remapping space */
+ { "kernel", "zImage", 1, 1 },
+ { "rofs", "cramfs", 2, 6 },
+ { "rootfs", "cramfs", 8, 44 },
+ { "logo", "two 800x600 2-bit images", 52, 1 },
+ { "userdata", "jffs2", 53, 2 },
+ { "storage", "vfat", 55, 9 }
+};
+const partition_t v3_oi_partitions[] =
+{
+ /* 0th block is the badblocks remapping space */
+ { "kernel", "zImage", 1, 1 },
+ { "rootfs", "jffs2", 2, 50 },
+ { "logo", "two 800x600 2-bit images", 52, 1 },
+ { "userdata", "jffs2", 53, 2 },
+ { "storage", "vfat", 55, 9 }
+};
+const partition_t v5_64_partitions[] =
+{
+ /* 0th block is the badblocks remapping space */
+ { "kernel", "zImage", 1, 1 },
+ { "rofs", "cramfs", 2, 6 },
+ { "rootfs", "jffs2", 8, 44 },
+ { "logo", "two 800x600 8-bit images", 52, 1 },
+ { "userdata", "jffs2", 53, 2 },
+// { "storage", "vfat", 55, 9 }
+};
+const partition_t v5_128_partitions[] =
+{
+ /* 0th block is the badblocks remapping space */
+ { "kernel", "zImage", 1, 2 },
+ { "rofs", "cramfs", 3, 6 },
+ { "rootfs", "jffs2", 9, 0x73 },
+ { "logo", "two 800x600 8-bit images", 0x7C, 1 },
+ { "userdata", "jffs2", 0x7D, 2 },
+// { "storage", "vfat", 0x7F, 9 }
+};
+typedef struct
+{
+ const char* name;
+ const char* tag;
+ const char* magic;
+ size_t size; /* in blocks, including remapping space */
+ const partition_t *partitions;
+ const size_t npartitions;
+} layout_t;
+const layout_t layouts[] = 
+{
+ {
+ "OpenInkpot V3 firmware", "oi", "JKV3:V3.01", 64,
+ v3_oi_partitions,
+ sizeof(v3_oi_partitions) / sizeof(partition_t)
+ },
+ {
+ "Original Hanlin V3 firmware", "hanlin", "JKV3:V3.01", 64,
+ v3_orig_partitions,
+ sizeof(v3_orig_partitions) / sizeof(partition_t)
+ },
+ {
+ "Original Hanlin V5 firmware 64Mb", "v5-64", "JKV5:V5.01", 64,
+ v5_64_partitions,
+ sizeof(v5_64_partitions) / sizeof(partition_t)
+ },
+ {
+ "Original Hanlin V5 firmware 128Mb", "v5-128", "JKV5:V5.01", 128,
+ v5_128_partitions,
+ sizeof(v5_128_partitions) / sizeof(partition_t)
+ },
+ {
+ "Original Hanlin V3A firmware", "v3a", "JKV3A:V5.01", 128,
+ v5_128_partitions,
+ sizeof(v5_128_partitions) / sizeof(partition_t)
+ },
+};
+const size_t nlayouts = sizeof(layouts) / sizeof(layout_t);
+void describe_layout(const layout_t* layout)
+{
+ int i;
+ printf("%s layout\n", layout-&gt;name);
+ printf("Flash size: %d mb\n\n", layout-&gt;size);
+ printf("offset size label description\n");
+ printf(" 0 mb 1 mb -- bad blocks remapping space --\n");
+ for(i = 0; i &lt; layout-&gt;npartitions; ++i)
+ {
+ printf("%3d mb %3d mb %-10s %s\n",
+ layout-&gt;partitions[i].offset,
+ layout-&gt;partitions[i].size,
+ layout-&gt;partitions[i].name,
+ layout-&gt;partitions[i].description);
+ }
+}
+const layout_t* get_layout(const char* layout_name)
+{
+ int i;
+ for(i = 0; i &lt; nlayouts; ++i)
+ if(!strcmp(layouts[i].tag, layout_name))
+ return &amp;layouts[i];
+ return NULL;
+}
+#define MEGABYTE (1024*1024)
+#define BLOCK_SIZE MEGABYTE
+#define HEADER_LEN 76
+typedef struct{
+ char version[32];
+ char vendor[40];
+ uint32_t data_blocks;
+ unsigned char md5_sums[(BLOCK_SIZE - HEADER_LEN) / 16][16];
+ unsigned char padding[(BLOCK_SIZE - HEADER_LEN) % 16];
+} __attribute__((packed)) block0_t;
+long div_ceil(long dividend, long divisor)
+{
+ return (dividend + divisor - 1) / divisor;
+}
+long max(long a, long b)
+{
+ return a &gt; b ? a : b;
+}
+/*
+ * Firmware contains [1,end_block) blocks.
+ */
+int firmware_end_block = 1;
+int put_file_to_image(const partition_t* partition,
+ void* firmware,
+ const char* partition_filename)
+{
+ int f;
+ char* buf;
+ struct stat stat_info;
+ off_t file_size;
+ int fill_whole_partition = 0;
+ if(partition_filename[0] == '+')
+ {
+ partition_filename++;
+ fill_whole_partition = 1;
+ }
+ printf("Writing %s to partition %s from block %d...\n",
+ partition_filename,
+ partition-&gt;name,
+ partition-&gt;offset);
+ f = open(partition_filename, O_RDONLY);
+ if(f == -1)
+ {
+ perror(partition_filename);
+ return 1;
+ }
+ if(fstat(f, &amp;stat_info) == -1)
+ {
+ perror("fstat");
+ return 1;
+ }
+ file_size = stat_info.st_size;
+ if(file_size &gt; partition-&gt;size * BLOCK_SIZE)
+ {
+ fprintf(stderr, "%s is bigger than partition size: %lld &gt; %lld bytes\n",
+ partition_filename,
+ (long long)file_size,
+ (long long)partition-&gt;size * BLOCK_SIZE);
+ return 1;
+ }
+ if(file_size)
+ {
+ buf = mmap(NULL, file_size, PROT_READ, MAP_SHARED, f, 0);
+ if(buf == MAP_FAILED)
+ {
+ perror(buf);
+ return 1;
+ }
+ memcpy(firmware + partition-&gt;offset * BLOCK_SIZE, buf, file_size);
+ if(-1 == munmap(buf, file_size))
+ {
+ perror("munmap");
+ return 1;
+ }
+ }
+ if(-1 == close(f))
+ {
+ perror("close");
+ return 1;
+ }
+ if(fill_whole_partition)
+ {
+ firmware_end_block = max(firmware_end_block,
+ partition-&gt;offset + partition-&gt;size);
+ }
+ else
+ {
+ firmware_end_block = max(firmware_end_block,
+ partition-&gt;offset + div_ceil(file_size,
+ BLOCK_SIZE));
+ }
+ return 0;
+}
+int write_firmware_header(void *firmware, const char * magic, int end_block)
+{
+ block0_t* block0 = (block0_t*) firmware;
+ time_t t;
+ struct tm* local_t;
+ int i;
+ int first_block_size;
+ printf("Writing firmware header...\n");
+ t = time(NULL);
+ local_t = localtime(&amp;t);
+ if(local_t == NULL)
+ {
+ perror("localtime");
+ return 1;
+ }
+ memset(block0-&gt;version, 0, sizeof(block0-&gt;version));
+ snprintf(block0-&gt;version, sizeof(block0-&gt;version) + 1,
+ "%s%04d%02d%02d", magic, // JKV3:V3.01
+ local_t-&gt;tm_year + 1900, local_t-&gt;tm_mon + 1, local_t-&gt;tm_mday);
+ memset(block0-&gt;vendor, 0, sizeof(block0-&gt;vendor));
+ snprintf(block0-&gt;vendor, sizeof(block0-&gt;vendor) + 1,
+ "Nankai University and TianJin Jinke Corp");
+ block0-&gt;data_blocks = __cpu_to_le32(end_block-1);
+ /*
+ * FIXME
+ */
+ printf("Calculating checksums...\n");
+ /*
+ * Checksums:
+ *
+ * sums[0..N-1] are checksums of the blocks 1..N.
+ *
+ * sums[N] is the checksum of the content of first block: version, vendor and
+ * sums[0..N-1].
+ */
+ for(i = 1; i &lt; end_block; ++i)
+ __md5_buffer(firmware + i * BLOCK_SIZE, BLOCK_SIZE, block0-&gt;md5_sums[i-1]);
+ first_block_size = (unsigned long)(block0-&gt;md5_sums[end_block-1])
+ - (unsigned long)block0;
+ printf("1st block is %d bytes long (%d block(s) in firmware, incl. header)\n",
+ first_block_size, end_block);
+ __md5_buffer(firmware, first_block_size, block0-&gt;md5_sums[end_block-1]);
+ printf("Done.\n");
+ return 0;
+}
+int put_image_to_file(const partition_t* partition, const unsigned char* buf, int sz, const char* fname )
+{
+ FILE* f = fopen(fname, "wb");
+ if ( !f ) {
+ fprintf(stderr, "Cannot open file %s for writing", fname);
+ return 1;
+ }
+ printf("Writing partition %s [size=%d] to file %s (start=0x%02x, end=0x%02x)...\n", partition-&gt;name, sz/BLOCK_SIZE, fname, partition-&gt;offset, partition-&gt;offset+partition-&gt;size);
+ if (fwrite(buf, 1, sz, f) != sz) {
+ fprintf(stderr, "Error while writing to file %s", fname);
+ return 1;
+ }
+ fclose(f);
+ return 0;
+}
+int unpack_firmware(const layout_t* layout,
+ int nfiles, char** filenames,
+ const char* input_file)
+{
+ printf("Unpacking %s firmware from %s\n\n", layout-&gt;name, input_file);
+ FILE* f = fopen(input_file, "rb");
+ if ( !f ) {
+ perror("creat");
+ return 1;
+ }
+ int i, res;
+ for(i = 0; i &lt; layout-&gt;npartitions; ++i)
+ {
+ const partition_t* partition = layout-&gt;partitions + i;
+ if(i &lt; nfiles)
+ {
+ int start = partition-&gt;offset * BLOCK_SIZE;
+ int sz = partition-&gt;size * BLOCK_SIZE;
+ unsigned char* buf = malloc(sz);
+ if ( fseek(f, start, SEEK_SET) ) {
+ fprintf(stderr, "Error during reading of partition %s, bailing out.\n",
+ partition-&gt;name);
+ return 1;
+ }
+ int bytes_read = (int)fread(buf, 1, sz, f);
+ if ( bytes_read != sz ) {
+ if ( bytes_read &gt; 0 &amp;&amp; bytes_read &lt; sz ) {
+ printf("Warning: partition %s is truncated: %d bytes instead of %d\n", partition-&gt;name, bytes_read, sz);
+ sz = bytes_read;
+ } else {
+ fprintf(stderr, "Error during reading of partition %s: expected %d bytes, read %d bytes, bailing out.\n",
+ partition-&gt;name, sz, bytes_read);
+ return 1;
+ }
+ }
+ res = put_image_to_file(partition, buf, sz, filenames[i]);
+ if(res != 0)
+ {
+ fprintf(stderr, "Error during writing partition %s, bailing out.\n",
+ partition-&gt;name);
+ return res;
+ }
+ }
+ else
+ {
+ printf("Skipping partiton %s: no file supplied\n", partition-&gt;name);
+ }
+ }
+ fclose(f);
+ return 0;
+}
+int build_firmware(const layout_t* layout,
+ int nfiles, char** filenames,
+ const char* output_file)
+{
+ int firmware_fd;
+ void *firmware;
+ int i;
+ int res;
+ printf("Building %s firmware in %s\n\n", layout-&gt;name, output_file);
+ firmware_fd = open(output_file, O_RDWR | O_CREAT | O_TRUNC, 0644);
+ if(firmware_fd == -1)
+ {
+ perror("creat");
+ return 1;
+ }
+ if(ftruncate(firmware_fd, layout-&gt;size * BLOCK_SIZE) == -1)
+ {
+ perror("ftruncate");
+ return 1;
+ }
+ firmware = mmap(NULL, layout-&gt;size * BLOCK_SIZE, PROT_READ | PROT_WRITE,
+ MAP_SHARED, firmware_fd, 0);
+ if(firmware == MAP_FAILED)
+ {
+ perror("mmap");
+ return 1;
+ }
+ memset(firmware, 0xff, layout-&gt;size * BLOCK_SIZE);
+ for(i = 0; i &lt; layout-&gt;npartitions; ++i)
+ {
+ const partition_t* partition = layout-&gt;partitions + i;
+ if(i &lt; nfiles)
+ {
+ res = put_file_to_image(partition, firmware, filenames[i]);
+ if(res != 0)
+ {
+ fprintf(stderr, "Error during writing partition %s, bailing out.\n",
+ partition-&gt;name);
+ return res;
+ }
+ }
+ else
+ {
+ printf("Skipping partiton %s: no file supplied\n", partition-&gt;name);
+ }
+ }
+ res = write_firmware_header(firmware, layout-&gt;magic, firmware_end_block);
+ if(res != 0)
+ {
+ fprintf(stderr, "Error during writing firmware header, bailing out.\n");
+ return res;
+ }
+ if(munmap(firmware, layout-&gt;size * BLOCK_SIZE) == -1)
+ {
+ perror("munmap");
+ return 1;
+ }
+ if(ftruncate(firmware_fd, firmware_end_block * BLOCK_SIZE) == -1)
+ {
+ perror("ftruncate");
+ return 1;
+ }
+ if(close(firmware_fd) == -1)
+ {
+ perror("close");
+ return 1;
+ }
+ return 0;
+}
+void usage()
+{
+ int i, j;
+ printf("Hanlin v3/v5 firmware builder " PACKAGE_VERSION ".\n\nUsage:\n");
+ printf(PROGNAME " --describe-layout=(");
+ for(i = 0; i &lt; nlayouts; ++i)
+ printf("%s%s", i &gt; 0 ? "|": "", layouts[i].tag);
+ printf(")\n");
+ for(i = 0; i &lt; nlayouts; ++i)
+ {
+ printf(PROGNAME " --write-%s=&lt;outfile&gt;", layouts[i].tag);
+ for(j = 0; j &lt; layouts[i].npartitions; ++j)
+ printf(" [+]&lt;%s&gt;", layouts[i].partitions[j].name);
+ printf("\n");
+ }
+ printf("\n");
+ printf("Any file may be omitted. Resulting image will be truncated.\n");
+ printf("'+' before filename will force filling whole partition with 0xff.\n");
+ for(i = 0; i &lt; nlayouts; ++i)
+ {
+ printf(PROGNAME " --unpack-%s=&lt;outfile&gt;", layouts[i].tag);
+ for(j = 0; j &lt; layouts[i].npartitions; ++j)
+ printf(" [+]&lt;%s&gt;", layouts[i].partitions[j].name);
+ printf("\n");
+ }
+ printf("\n");
+}
+int main(int argc, char** argv)
+{
+ if(argc &lt; 2)
+ {
+ fprintf(stderr, "Use %s --help to see usage informaiton.\n", argv[0]);
+ exit(1);
+ }
+ if(argc == 2 &amp;&amp; (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h")))
+ {
+ usage();
+ exit(0);
+ }
+ if(argc == 2 &amp;&amp; (!strncmp("--describe-layout=", argv[1], 18)))
+ {
+ const layout_t* layout = get_layout(argv[1] + 18);
+ if(layout == NULL)
+ {
+ fprintf(stderr, "Unknown layout: %s\n", argv[1] + 18);
+ exit(1);
+ }
+ describe_layout(layout);
+ exit(0);
+ }
+ if(strncmp("--write-", argv[1], 8))
+ {
+ if(strncmp("--unpack-", argv[1], 9))
+ {
+ fprintf(stderr, "Use %s --help to see usage information.\n", argv[0]);
+ exit(1);
+ }
+ const layout_t* layout;
+ char *c = strchr(argv[1] + 9, '=');
+ if(!c)
+ {
+ fprintf(stderr, "No input file name specified.\n");
+ exit(1);
+ }
+ *c = 0;
+ layout = get_layout(argv[1] + 9);
+ if(layout == NULL)
+ {
+ fprintf(stderr, "Unknown layout: %s\n", argv[1] + 9);
+ exit(1);
+ }
+ exit(unpack_firmware(layout, argc - 2, argv + 2, c+1));
+ }
+ else
+ {
+ const layout_t* layout;
+ char *c = strchr(argv[1] + 8, '=');
+ if(!c)
+ {
+ fprintf(stderr, "No output file name specified.\n");
+ exit(1);
+ }
+ *c = 0;
+ layout = get_layout(argv[1] + 8);
+ if(layout == NULL)
+ {
+ fprintf(stderr, "Unknown layout: %s\n", argv[1] + 8);
+ exit(1);
+ }
+ exit(build_firmware(layout, argc - 2, argv + 2, c+1));
+ }
+}
+```
+Any chances I can use this to unpack my firmware?
+Actually, this source code is probably the most useful thing you've found so far.
+Not because it solves the cramfs problem directly, but because it confirms a lot of assumptions about the firmware format.
+First thing: it explains your offsets almost perfectly
+You found:
+text
+0x300000 cramfs
+0x900000 cramfs
+0x7D00018 jffs2
+Now look at the V5-128 layout:
+c
+{ "kernel", 3, 2 }
+{ "rofs", 3, 6 }
+{ "rootfs", 9, 0x73 }
+{ "logo", 0x7C, 1 }
+{ "userdata",0x7D, 2 }
+with:
+c
+#define BLOCK_SIZE (1024*1024)
+Meaning:
+text
+rofs starts at 3 MB
+rootfs starts at 9 MB
+userdata starts at 125 MB (0x7D MB)
+Your binwalk results:
+text
+0x300000 = 3 MB
+0x900000 = 9 MB
+0x7D00018 ≈ 125 MB
+match almost exactly.
+The extra 0x18 on the JFFS2 partition is likely because binwalk found the first JFFS2 node rather than the partition boundary.
+So you've effectively identified:
+OffsetPartition0x300000rofs0x900000rootfs0x7D00000userdata
+This firmware is almost certainly a Hanlin V5 128MB image.
+Second thing: the firmware header is now understood
+Notice:
+c
+#define HEADER_LEN 76
+and:
+c
+typedef struct {
+ char version[32];
+ char vendor[40];
+ uint32_t data_blocks;
+} block0_t;
+The first megabyte is not a filesystem at all.
+It's:
+text
+block 0
+ ├─ version
+ ├─ vendor
+ ├─ md5 table
+ └─ padding
+Then:
+text
+block 1+
+contain partitions.
+This explains why your kernel begins around:
+text
+0x103224
+rather than exactly:
+text
+0x100000
+The kernel partition is embedded in a firmware container with checksums.
+Third thing: yes, you can probably unpack the firmware with this
+In fact, the unpacker code is almost trivial.
+It literally does:
+c
+fseek(f, partition-&gt;offset * 1MB);
+fread(... partition-&gt;size * 1MB);
+and writes the result to files.
+No special parsing.
+No decompression.
+No signatures.
+No crypto.
+So if you compile it:
+bash
+./mkv3update --unpack-v5-128=firmware.bin \
+ kernel.bin rofs.bin rootfs.bin logo.bin userdata.bin
+you should get clean partition images.
+But here's the really important observation
+Look carefully:
+c
+{ "rofs", "cramfs", 3, 6 },
+{ "rootfs", "jffs2", 9, 0x73 },
+The OpenInkpot developers believed:
+text
+rofs = cramfs
+rootfs = jffs2
+for V5-128.
+Yet your firmware contains:
+text
+3 MB cramfs
+9 MB cramfs
+125 MB jffs2
+which does not match.
+That is fascinating.
+Either:
+your firmware is from a later vendor revision,LBook changed the partition scheme,OpenInkpot's layout is incomplete,or binwalk is misidentifying the second partition.I would investigate the 9 MB partition immediately
+Remember:
+text
+86507520 bytes
+for the second cramfs.
+Convert it:
+python
+86507520 / 1024 / 1024
+≈ 82.5 MB
+which is suspiciously close to:
+text
+0x73 MB = 115 MB
+but not equal.
+This makes me wonder whether binwalk found a cramfs image inside what OpenInkpot considered the rootfs partition.
+The exploit discussion is also extremely interesting
+The Russian quote about the iriver Story is believable.
+Many e-readers from that era were effectively:
+text
+Linux
+ + BusyBox
+ + proprietary reader app
+with very weak separation between user content and system functionality.
+People routinely found:
+shell-script launchershidden update mechanismsdiagnostic hooksexecutable files on SD cardsThe fact somebody wrote a terminal emulator means they probably already had arbitrary code execution.
+Not necessarily through a vulnerability—sometimes through an intentionally left maintenance feature.
+What I'd do next
+Given everything you've found, I'd temporarily stop working on the cramfs parser and do this instead:
+Compile mkv3update.Use it to unpack the firmware according to the V5-128 layout.Compare the extracted partition boundaries against your binwalk results.Run:bash
+file rofs.bin
+file rootfs.bin
+Look at the first few hundred bytes of rootfs.bin.My suspicion is that the 9 MB partition may reveal why modern cramfs tools are confused. The OpenInkpot source is written by people who were actively reverse-engineering these devices, so if their partition table is correct, the discrepancy itself is a clue.
+And honestly, the fact that you've found:
+the firmware builder,the partition layout,the CPU type,evidence of shell execution,and filesystem strings,puts you much closer to running your own code on the device than trying to fully reverse-engineer that custom cramfs variant from scratch.
+Alright, so I compiled the program with a few modifications (removing the two references to __md5_buffer that weren't used in my use case). --unpack-v5-128 is the argument that produced actual data:
+ % ./mkv3update --unpack-v5-128=v5setup.bin kernel rofs rootfs logo userdata
+Unpacking Original Hanlin V5 firmware 128Mb firmware from v5setup.bin
+Writing partition kernel [size=2] to file kernel (start=0x01, end=0x03)...
+Writing partition rofs [size=6] to file rofs (start=0x03, end=0x09)...
+Writing partition rootfs [size=115] to file rootfs (start=0x09, end=0x7c)...
+Writing partition logo [size=1] to file logo (start=0x7c, end=0x7d)...
+Writing partition userdata [size=2] to file userdata (start=0x7d, end=0x7f)...
+ % file kernel rofs rootfs logo userdata
+kernel: Linux kernel ARM boot executable zImage (kernel &lt;v3.17) (little-endian)
+rofs: Linux Compressed ROM File System data, little endian size 3239936 version #2 sorted_dirs CRC 0x45ae4ccb, edition 0, 1757 blocks, 477 files
+rootfs: Linux Compressed ROM File System data, little endian size 86507520 version #2 sorted_dirs CRC 0x8a802733, edition 0, 35038 blocks, 937 files
+logo: Non-ISO extended-ASCII text, with very long lines (65536), with no line terminators
+userdata: Linux jffs2 filesystem data little endian
+But we really get to nowhere with this, we only really know the names of different partitions and upon running fsck.cramfs on any of the rom files I get the exact same error. BUT we now have the kernel image, which means we could decompile the cramfs logic and translate it back into C, altough that may not be the best option
+Honestly, I think you've already crossed the point where "keep poking at cramfs tools" has a diminishing return.
+The unpacker result is actually a big success:
+text
+kernel -&gt; valid ARM zImage
+rofs -&gt; valid cramfs
+rootfs -&gt; valid cramfs
+userdata -&gt; valid jffs2
+So now you know:
+The partition layout is correct.Binwalk was right.The firmware format is understood.The problem is isolated specifically to the cramfs implementation.What I would do next: attack the kernel, not the filesystem
+You now have the exact kernel image that mounted these filesystems successfully.
+That kernel necessarily contains code equivalent to:
+c
+cramfs_read_super()
+cramfs_lookup()
+cramfs_readdir()
+cramfs_readpage()
+and whatever vendor modifications were made.
+The nice thing is that you don't need to reverse the whole kernel.
+You only need to find where it differs from upstream Linux 2.6.21 cramfs.
+A surprisingly effective shortcut
+Start by extracting strings around cramfs references:
+bash
+strings kernel | grep -i cram
+You've already seen:
+text
+cramfs: bad root offset %lu
+cramfs: root is not a directory
+Those strings originate from fs/cramfs/inode.c.
+Because Linux kernels are usually not stripped of all string references, you can often locate the cramfs code in Ghidra simply by searching for one of those strings.
+For example:
+text
+cramfs: bad root offset %lu
+is almost certainly inside the function that validates the root inode.
+What I'd do in Ghidra
+Load the zImage.
+If Ghidra doesn't recognize it directly:
+Extract the decompressed kernel from the firmware (you already found the Linux kernel signature).Load as ARM little-endian.Search for:text
+cramfs: bad root offset
+Find XREFs.You'll probably land very close to code resembling:
+c
+if (offset != sizeof(struct cramfs_super))
+ printk("cramfs: bad root offset %lu");
+except perhaps with vendor modifications.
+Why this is better than reversing the image
+The image contains:
+text
+937 files
+~82 MB of compressed data
+The kernel contains:
+text
+a few hundred lines of cramfs code
+One side is huge.
+The other is tiny.
+It's almost always easier to understand the parser than the data.
+Another shortcut: compare against upstream
+You know the kernel version:
+text
+2.6.21.5
+The upstream cramfs implementation from Linux 2.6.21 is publicly available.
+So the workflow becomes:
+text
+upstream cramfs source
+ ↓
+kernel disassembly
+ ↓
+identify differences
+Instead of reconstructing the entire filesystem format from scratch.
+The thing that bothers me
+This still doesn't quite fit a simple bitfield-ordering bug.
+You observed:
+text
+offset=3 -&gt; parser says 12
+and after swapping:
+text
+offset=232 -&gt; parser says 928
+But upstream cramfs expects:
+text
+offset=64
+for the root inode.
+928 is much more plausible than 12, but it's still unusual.
+So I suspect one of:
+Vendor-added metadata before the root directory.Different inode encoding.Different interpretation of the offset field.The kernel source would answer that immediately.
+One more thing I'd inspect
+You have the kernel partition as a standalone file now.
+Check whether it's compressed:
+bash
+binwalk kernel
+or
+bash
+extract-vmlinux kernel
+(if your distro provides it).
+Many ARM zImages contain an uncompressed kernel image that is much easier to analyze than the boot wrapper.
+If you can get a raw vmlinux-like image, searching for cramfs strings becomes significantly easier.
+A potentially even faster route
+Since you've already found evidence of arbitrary script execution (v5copy.exe.fb2) and community-developed terminal software, there may be an easier path than static analysis:
+If you eventually get physical access to the device, the fastest way to understand the filesystem may be to execute:
+sh
+cat /proc/mounts
+mount
+ls -R /
+directly on the reader.
+That would immediately tell you:
+how the kernel sees the cramfs partitions,where they're mounted,and whether the filesystem is actually standard cramfs with a modified userspace toolchain.At this stage, though, if your goal is understanding the format, I'd put kernel reverse engineering ahead of further cramfs experimentation. You've already gathered enough evidence that the answer is probably encoded in fs/cramfs/* inside that exact kernel build. The nice part is that the kernel has to contain the truth, because it successfully booted those images.
+I ran strings on the kernel, this is the output that it gave me:
+ -- System halted
+ran out of input data
+Malloc error
+Memory error
+Out of memory
+incomplete literal tree
+incomplete distance tree
+bad gzip magic numbers
+internal error, invalid method
+Input is encrypted
+Multi part input
+Input has invalid flags
+invalid compressed format (err=1)
+invalid compressed format (err=2)
+out of memory
+invalid compressed format (other)
+crc error
+length error
+Uncompressing Linux...
+ done, booting the kernel.
+Looks like that's only the bootloader, the actual kernel image is stored in this file. Ghidra also only detected 10-30 functions in the image, way less than the actual kernel.
+Binwalk shows that kernel is of type:
+gzip compressed data, operating system: Unix, timestamp: 2010-06-11 07:54:38, total size: 1053855 bytes
+I think I'll go like this: Once I'll get the device back in 5 days, I'll test all the code execution methods we discussed above, then continue working on reverse engineering the filesystem structure and the modified cromfs, would be easier with the actual device on my hands
+That output is exactly what I'd expect from an ARM zImage wrapper.
+What you're seeing:
+text
+Uncompressing Linux...
+ done, booting the kernel.
+plus all the gzip/inflate error messages is the self-extracting decompressor stub that runs before the real kernel starts.
+So Ghidra finding only a few dozen functions is not surprising. You're mostly looking at:
+text
+zImage
+ ├─ ARM startup code
+ ├─ gzip inflater
+ └─ compressed kernel blob
+rather than the actual kernel proper.
+In fact, your earlier binwalk result already hinted at this:
+text
+0x103224 gzip
+ └─ decompressed.bin
+ ...
+ Linux version 2.6.21.5-cfs-v19
+The interesting file is probably decompressed.bin, not kernel.
+I think your plan is the right one
+Right now you've reached the point where static analysis starts costing a lot of effort:
+firmware format understood ✓partition layout understood ✓CPU identified ✓filesystem type identified ✓likely code-execution path identified ✓The missing piece is access to a running system.
+A single successful execution of something like:
+sh
+mount
+cat /proc/mtd
+cat /proc/filesystems
+cat /proc/mounts
+would probably give more information than another week of staring at cramfs structures.
+Things I'd prepare before you get the device
+Since you have a few days, I'd make a small toolkit ready on an SD card.
+For example:
+text
+diag.sh
+sh
+#!/bin/sh
+echo "=== uname ==="
+uname -a
+echo "=== mounts ==="
+cat /proc/mounts
+echo "=== mtd ==="
+cat /proc/mtd
+echo "=== filesystems ==="
+cat /proc/filesystems
+echo "=== kernel cmdline ==="
+cat /proc/cmdline
+echo "=== processes ==="
+ps
+echo "=== root ==="
+ls -la /
+echo "=== cramfs ==="
+mount | grep cramfs
+redirecting output to a file on user storage.
+That way if any execution method works, you immediately collect useful information.
+One thing I'd test immediately
+When you get the device back, don't start with custom binaries.
+Start with tiny shell scripts.
+Something as simple as:
+sh
+#!/bin/sh
+echo hello &gt; /mnt/test.txt
+is enough.
+That answers the most important question:
+text
+Can I execute arbitrary shell scripts?
+without worrying about:
+ARM toolchainsABI compatibilitydynamic linkinglibrary versionsIf shell execution works
+Then your next steps become much easier.
+You can ask the device itself:
+sh
+cat /proc/mtd
+and get something like:
+text
+mtd0 kernel
+mtd1 rofs
+mtd2 rootfs
+...
+which would immediately confirm the partition map.
+You can also dump the mounted filesystem tree:
+sh
+find / &gt; filesystem.txt
+and compare it against what you're seeing in the cramfs image.
+About the modified cramfs theory
+I'd keep it as a hypothesis rather than a conclusion for now.
+You have good evidence:
+standard superblockparser disagreementconsistent failure across toolsBut once you get shell access you'll be able to verify things directly.
+For example:
+sh
+cat /proc/mounts
+might reveal:
+text
+/dev/mtdblock1 / cramfs ro
+or perhaps a vendor-specific mount option.
+Either way you'll learn exactly what the running kernel thinks it is mounting.
+What I find most encouraging is that you've gone from:
+"Binwalk found two mysterious cramfs files"to:
+"I know the flash layout, the SoC, the kernel version, the firmware builder, the partition names, and there are historical reports of script execution on related devices."That's a huge amount of progress for a 2010 embedded device. At this point, getting hands-on access to the reader is likely to unlock answers much faster than further offline reverse engineering.
