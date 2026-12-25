@@ -301,52 +301,6 @@ def build_rootfs_image() -> None:
     )
 
 
-def run_user_mode(user_cmd: list[str]) -> None:
-    need_cmd("qemu-arm")
-
-    has_bwrap = False
-    bwrap = shutil.which("bwrap")
-    qemu_arm_static = shutil.which("qemu-arm-static")
-    binfmt_path = Path("/proc/sys/fs/binfmt_misc/qemu-arm")
-
-    if bwrap and qemu_arm_static and binfmt_path.is_file():
-        try:
-            if binfmt_path.read_text().strip().startswith("enabled"):
-                has_bwrap = True
-        except (OSError, PermissionError):
-            pass
-
-    if has_bwrap:
-        args = [
-            bwrap,
-            "--ro-bind", str(EXTRACTED / "rofs"), "/",
-            "--ro-bind", str(EXTRACTED / "rootfs"), "/ext2fs",
-            "--ro-bind", str(EXTRACTED / "userdata"), "/jffs2fs",
-            "--proc", "/proc",
-            "--dev", "/dev",
-            "--tmpfs", "/tmp",
-            "--tmpfs", "/var",
-            "--setenv", "PATH", "/bin:/sbin:/usr/bin:/usr/sbin",
-            "--setenv", "LC_ALL", "C",
-            "--setenv", "HOME", "/root",
-            "--chdir", "/",
-        ]
-        print("[run_qemu] qemu-arm user mode (bwrap sandbox, rofs=/ rootfs=/ext2fs)")
-        if not user_cmd:
-            os.execvp(bwrap, args + ["/bin/busybox", "sh", "-i"])
-        else:
-            os.execvp(bwrap, args + user_cmd)
-
-    if not user_cmd:
-        die("--user shell needs bwrap plus binfmt_misc qemu-arm; pass a command instead")
-
-    print("[run_qemu] qemu-arm user mode (direct, QEMU_LD_PREFIX=extracted/rofs)")
-    env = os.environ.copy()
-    env["LC_ALL"] = "C"
-    env["QEMU_LD_PREFIX"] = str(EXTRACTED / "rofs")
-    os.execvpe("qemu-arm", ["qemu-arm"] + user_cmd, env)
-
-
 def needs_rebuild(target: Path, sources: list[Path], script_path: Path) -> bool:
     """Check if target needs to be rebuilt based on source modification times."""
     if not target.is_file():
@@ -395,6 +349,14 @@ def run_system_mode(rebuild: bool, gui: bool) -> None:
 
     print(f"[run_qemu] Starting QEMU (versatilepb, ARM926, {RAM_MB} MB RAM)...")
 
+    if gui:
+        # GUI mode: use framebuffer console (tty0) as primary, serial as secondary
+        console_append = "console=tty0 console=ttyAMA0,115200 rdinit=/init"
+        print("[run_qemu] Running with GUI display...")
+    else:
+        # Non-GUI mode: serial console only
+        console_append = "console=ttyAMA0,115200 rdinit=/init"
+
     qemu_args = [
         "qemu-system-arm",
         "-M", "versatilepb",
@@ -402,16 +364,12 @@ def run_system_mode(rebuild: bool, gui: bool) -> None:
         "-m", str(RAM_MB),
         "-kernel", str(KERNEL),
         "-initrd", str(INITRAMFS),
-        "-append", "console=ttyAMA0,115200 rdinit=/init",
+        "-append", console_append,
         "-drive", f"file={ROOTFS_IMG},format=raw,if=scsi",
         "-no-reboot",
     ]
 
-    if gui:
-        # Run with GUI (default QEMU display)
-        print("[run_qemu] Running with GUI display...")
-    else:
-        # Run without GUI (serial console only)
+    if not gui:
         qemu_args.append("-nographic")
 
     print(qemu_args)
@@ -443,14 +401,6 @@ Notes:
         help="Rebuild the cached initramfs and rootfs ext2 image.",
     )
     parser.add_argument(
-        "--user",
-        nargs="*",
-        metavar="CMD",
-        help="Run firmware ARM binaries with qemu-arm user-mode emulation instead of "
-             "booting a full system. With no command this starts a BusyBox shell in a "
-             "bwrap sandbox.",
-    )
-    parser.add_argument(
         "--gui",
         action="store_true",
         help="Run QEMU with a graphical display window instead of serial console only.",
@@ -460,10 +410,7 @@ Notes:
 
     require_extracted()
 
-    if args.user is not None:
-        run_user_mode(args.user)
-    else:
-        run_system_mode(args.rebuild, args.gui)
+    run_system_mode(args.rebuild, args.gui)
 
 
 if __name__ == "__main__":
