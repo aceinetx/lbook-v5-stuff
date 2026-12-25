@@ -1,57 +1,70 @@
 #!/usr/bin/env bash
 #
-# Boot the extracted eReader V5 firmware kernel and userland under the
-# Qemu-Mini2440 fork (S3C2440-capable QEMU) instead of the Debian
-# versatilepb kernel.
+# Boot the extracted eReader V5 firmware userland under QEMU.
 #
-# The original S3C24xx firmware kernel (Linux 2.6.21.5-cfs-v19) is built
-# only for the device's custom S3C24xx board.  The Qemu-Mini2440 fork
-# provides an S3C2440 machine that can boot this kernel with ATAGs.
+# Why this uses versatilepb instead of the firmware's own S3C2410 kernel:
+#   QEMU does not ship an S3C2410/S3C2440 machine, and the firmware's
+#   Linux 2.6.21.5-cfs-v19 kernel is built only for the device's custom
+#   S3C24xx board (machine ID and S3C peripherals).  A machine ID check
+#   fails immediately on every machine QEMU does provide.
 #
-# The firmware userland (rofs, rootfs, userdata) is made accessible via
-# MTD partitions carved from a NAND image (-mtdblock).
+#   So we boot a 2.6.26 Debian ARM926-versatile kernel (same ARMv5TEJ CPU
+#   family as the target) and use the extracted firmware rofs as initramfs
+#   root, with the extracted rootfs installed as an ext2 disk at /ext2fs.
+#   The firmware's /root -> /ext2fs/root symlink, shell, libraries and
+#   applications are then usable exactly as laid out by the vendor.
 #
-# Target specs:
-#   CPU     Samsung S3C2416 ARM926EJ-S -> QEMU ARM926EJ-S
-#   SDRAM   64 MB                -> -m 64
-#   Storage 128 MB firmware NAND    -> -mtdblock /tmp/v5_nand.bin
-#   OS      Linux 2.6.21.5-cfs-v19 -> original extracted kernel
+# Target specs approximated here:
+#   CPU     Samsung ARM9 400 MHz -> QEMU ARM926EJ-S (clock rate not modeled)
+#   SDRAM   32 MB                -> -m 32
+#   Storage 128 MB firmware flash -> extracted rootfs ext2 image
+#   OS      Linux 2.6            -> Debian 2.6.26 versatile kernel
 #
-# Partition layout (mtdblock):
-#   mtdblock0 = boot (not mounted)
-#   mtdblock1 = BASEFS (unused by default)
-#   mtdblock2 = ROOTFS  -> /  cramfs, mounted by kernel root=
-#   mtdblock3 = LOGO   (unused by default)
-#   mtdblock4 = not used
-#   mtdblock5 = USERDATA -> /jffs2fs, fstab mounts here
+# Not modeled by versatilepb: E Ink controller/800x600 8-bit greyscale
+# display, buttons/touchscreen, 3.5mm audio, USB device controller,
+# SDHC slot, NOR/NAND MTD partitions, battery/power management.
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CACHE="$ROOT/.qemu-cache"
 EXTRACTED="$ROOT/extracted"
-V5_NAND="/tmp/v5_nand.bin"
-QEMU="$ROOT/Qemu-Mini2440/arm-softmmu/qemu-system-arm"
+KERNEL_PKG="linux-image-2.6.26-2-versatile"
+KERNEL_VER="2.6.26-2-versatile"
+KERNEL_URL="http://archive.debian.org/debian/pool/main/l/linux-2.6/linux-image-2.6.26-2-versatile_2.6.26-29_armel.deb"
+KDIR="$CACHE/k"
+KERNEL="$KDIR/boot/vmlinuz-$KERNEL_VER"
+MODROOT="$KDIR/lib/modules/$KERNEL_VER/kernel"
+INITRAMFS="$CACHE/v5-initramfs.cpio.gz"
+ROOTFS_IMG="$CACHE/v5-rootfs.ext2"
+RAM_MB=32
 
 usage() {
     cat <<'EOF'
 Usage: ./run_qemu.sh [options]
 
-With no options, boots the extracted firmware kernel and userland
-under Qemu-Mini2440 (S3C2440) and drops to a root shell on the
-serial console.
+With no options, boots the extracted firmware userland in QEMU system mode
+(ARM926EJ-S, 32 MB RAM) and drops to a root shell on the serial console.
 
 Options:
-  --rebuild        Rebuild the MTD partition layout from extracted files.
+  --rebuild        Rebuild the cached initramfs and rootfs ext2 image.
   --user [cmd..]   Run firmware ARM binaries with qemu-arm user-mode
-                   emulation instead of booting a full system.  With no
+                   emulation instead of booting a full system. With no
                    command this starts a BusyBox shell in a bwrap sandbox.
   -h, --help       Show this help.
 
-System-mode tips:
+System-mode shell tips:
   cd /root                 # extracted main application filesystem
   ls                       # fonts, viewer, adobe, nano-X, cr3, ...
   /bin/busybox --list      # available firmware BusyBox applets
   poweroff -f              # halt guest (press Ctrl-A x to quit QEMU)
+
+Notes:
+  * The original S3C2410/2440 firmware kernel cannot run on mainline QEMU
+    (no S3C24xx machine exists), so a Debian 2.6.26 versatile ARM kernel
+    is used with the extracted firmware filesystems.
+  * Hardware-specific firmware drivers/daemons (E Ink framebuffer, keys,
+    audio, USB gadget, MTD/NOR flash) are not emulated by versatilepb.
 EOF
 }
 
@@ -69,60 +82,45 @@ need_cmd() {
     command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
 }
 
-# ------------------------------------------------------------------
-# Build a 128 MB NAND image with the V5 partition layout from the
-# extracted partition files.  The layout matches what the firmware
-# kernel expects:
-#   KERNEL at 0x200000, BASEFS at 0x400000, ROOTFS at 0xA00000,
-#   LOGO at 0x7D00000, USERDATA at 0x7E00000
-# ------------------------------------------------------------------
-build_nand_image() {
-    echo "[run_qemu] Building V5 NAND image from extracted partitions..."
+setup_kernel() {
+    if [ -f "$KERNEL" ] && [ -d "$MODROOT" ]; then
+        return
+    fi
 
-    # Start with a 128 MB image filled with 0xFF
-    dd if=/dev/zero of="$V5_NAND" bs=1M count=128 2>/dev/null
-    # Fill with 0xFF so "unused" NAND sectors are erased
-    dd if=/dev/zero of=/dev/null bs=1M count=128 2>/dev/null
-    # Use python to fill with 0xFF
-    python3 -c "
-import os
-p = '$V5_NAND'
-if not os.path.exists(p):
-    open(p, 'wb').truncate(128*1024*1024)
-with open(p, 'r+b') as f:
-    chunk = b'\xff' * (1024*1024)
-    for i in range(128):
-        f.seek(i * 1024 * 1024)
-        f.write(chunk)
-"
+    need_cmd tar
+    mkdir -p "$CACHE" "$KDIR"
 
-    # Carve the firmware partitions into the NAND image
-    python3 - <<'PY'
-import struct, os
+    local deb="$CACHE/linux-image.deb"
+    if [ ! -s "$deb" ]; then
+        echo "[run_qemu] Fetching Debian 2.6.26 versatile ARM kernel package..."
+        if command -v curl >/dev/null 2>&1; then
+            curl -fL --retry 3 -o "$deb.part" "$KERNEL_URL"
+        elif command -v wget >/dev/null 2>&1; then
+            wget -O "$deb.part" "$KERNEL_URL"
+        else
+            die "need curl or wget to download $KERNEL_URL"
+        fi
+        mv "$deb.part" "$deb"
+    fi
 
-p = os.environ.get('V5_NAND', '/tmp/v5_nand.bin')
-base = 0x0
-assert os.path.exists(p), f"NAND image not found: {p}"
+    echo "[run_qemu] Extracting kernel package..."
+    if command -v dpkg-deb >/dev/null 2>&1; then
+        dpkg-deb -x "$deb" "$KDIR"
+    else
+        need_cmd ar
+        local tmp
+        tmp="$(mktemp -d "$CACHE/.deb.XXXXXX")"
+        (cd "$tmp" && ar x "$deb")
+        local data
+        data="$(find "$tmp" -maxdepth 1 -name 'data.tar.*' | head -n 1)"
+        [ -n "$data" ] || { rm -rf "$tmp"; die "no data.tar.* in $deb"; }
+        tar -xf "$data" -C "$KDIR"
+        rm -rf "$tmp"
+    fi
 
-def put(path, off):
-    data = open(path, 'rb').read()
-    with open(p, 'r+b') as f:
-        f.seek(off)
-        f.write(data)
-    print(f"  {path} -> offset {hex(off)} ({len(data)} bytes)")
-
-put('extracted/partitions/kernel.bin',   0x200000)   # zImage
-put('extracted/partitions/rofs.bin',     0x400000)   # vendor CramFS
-put('extracted/partitions/rootfs.bin',   0xa00000) # main userland CramFS
-put('extracted/partitions/logo.bin',     0x7d00000) # logo
-put('extracted/partitions/userdata.bin', 0x7e00000) # JFFS2 userdata
-PY
+    [ -f "$KERNEL" ] && [ -d "$MODROOT" ] || die "kernel extraction failed"
 }
 
-# ------------------------------------------------------------------
-# Build the initramfs for --user mode (unchanged from original, but
-# we keep it so the function exists if someone wants to fall back).
-# ------------------------------------------------------------------
 build_initramfs() {
     echo "[run_qemu] Building initramfs from extracted/rofs + userdata + modules..."
     local stage="$CACHE/initramfs-root"
@@ -145,7 +143,7 @@ build_initramfs() {
         fs/mbcache.ko \
         fs/ext2/ext2.ko
     do
-        install -D "$MODROOT/$mod" "$stage/lib/modules/$KERNEL_VER/$mod" 2>/dev/null || true
+        install -D "$MODROOT/$mod" "$stage/lib/modules/$KERNEL_VER/$mod"
     done
 
     cat > "$stage/init" <<'INIT'
@@ -171,9 +169,9 @@ echo "============================================================"
 echo " eReader V5 firmware userland - QEMU ARM system emulation"
 echo " CPU: ARM926EJ-S (target: Samsung ARM9 400 MHz)"
 echo " RAM: 32 MB (target SDRAM)"
-echo " Emulated board: S3C2440 (Qemu-Mini2440 fork)"
+echo " Emulated board: ARM Versatile/PB (QEMU has no S3C2410/2440)"
 echo " NOTE: E Ink/display, keys, audio, USB gadget and MTD/NOR"
-echo "       hardware of the V5 are not fully modeled."
+echo "       hardware of the V5 are not modeled."
 echo "============================================================"
 
 M=/lib/modules/2.6.26-2-versatile
@@ -218,24 +216,17 @@ INIT
     rm -rf "$stage"
 }
 
-# ------------------------------------------------------------------
-# Build the ext2 rootfs image from extracted/rootfs (kept for --user
-# mode fallback).
-# ------------------------------------------------------------------
 build_rootfs_image() {
     echo "[run_qemu] Building ext2 image from extracted/rootfs..."
     local src_kb size_kb size_mb
     src_kb="$(du -sk "$EXTRACTED/rootfs" | awk '{print $1}')"
-    size_kb=$((src_kb + 65536))  # 64 MB free-space padding
+    size_kb=$((src_kb + 65536))  # 64 MB free-space padding for the guest
     size_mb=$(((size_kb + 1023) / 1024))
     rm -f "$ROOTFS_IMG"
     truncate -s "${size_mb}M" "$ROOTFS_IMG"
     mke2fs -q -F -t ext2 -b 4096 -d "$EXTRACTED/rootfs" -L V5ROOTFS "$ROOTFS_IMG"
 }
 
-# ------------------------------------------------------------------
-# qemu-arm user-mode helper (unchanged from original)
-# ------------------------------------------------------------------
 run_user_mode() {
     need_cmd qemu-arm
     local has_bwrap=0
@@ -274,14 +265,10 @@ run_user_mode() {
     exec env LC_ALL=C QEMU_LD_PREFIX="$EXTRACTED/rofs" qemu-arm "${USER_CMD[@]}"
 }
 
-# ------------------------------------------------------------------
-# Parse options
-# ------------------------------------------------------------------
 MODE=system
 REBUILD=0
 USER_CMD=()
 
-MTD_BLOCK=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -h|--help)
@@ -298,10 +285,6 @@ while [ $# -gt 0 ]; do
             USER_CMD=("$@")
             break
             ;;
-        -mtdblock)
-            MTD_BLOCK="$2"
-            shift 2
-            ;;
         *)
             die "unknown option: $1 (try --help)"
             ;;
@@ -314,29 +297,34 @@ if [ "$MODE" = user ]; then
     run_user_mode
 fi
 
-# ------------------------------------------------------------------
-# System-mode: build NAND image if needed, then boot with Qemu-Mini2440
-# ------------------------------------------------------------------
-mkdir -p "$ROOT"
+need_cmd qemu-system-arm
+need_cmd cpio
+need_cmd gzip
+need_cmd truncate
+need_cmd mke2fs
 
-if [ "$REBUILD" = 1 ] || [ ! -f "$V5_NAND" ] ||
-   { [ -f "$EXTRACTED/rofs_manifest.tsv" ] && [ "$EXTRACTED/rofs_manifest.tsv" -nt "$V5_NAND" ]; } ||
-   { [ -f "$EXTRACTED/userdata_manifest.tsv" ] && [ "$EXTRACTED/userdata_manifest.tsv" -nt "$V5_NAND" ]; }; then
-    build_nand_image
+mkdir -p "$CACHE"
+setup_kernel
+
+if [ "$REBUILD" = 1 ] || [ ! -f "$INITRAMFS" ] || [ "$0" -nt "$INITRAMFS" ] ||
+   { [ -f "$EXTRACTED/rofs_manifest.tsv" ] && [ "$EXTRACTED/rofs_manifest.tsv" -nt "$INITRAMFS" ]; } ||
+   { [ -f "$EXTRACTED/userdata_manifest.tsv" ] && [ "$EXTRACTED/userdata_manifest.tsv" -nt "$INITRAMFS" ]; }; then
+    build_initramfs
 fi
 
-echo "[run_qemu] Starting QEMU (mini2440, S3C2416, 64 MB RAM, NAND boot)..."
-NAND_OPTION=""
-if [ -n "$MTD_BLOCK" ]; then
-    NAND_OPTION="-mtdblock $MTD_BLOCK"
+if [ "$REBUILD" = 1 ] || [ ! -f "$ROOTFS_IMG" ] ||
+   { [ -f "$EXTRACTED/rootfs_manifest.tsv" ] && [ "$EXTRACTED/rootfs_manifest.tsv" -nt "$ROOTFS_IMG" ]; }; then
+    build_rootfs_image
 fi
 
-exec "$QEMU" \
-    -M mini2440 \
-    -m 64 \
-    -kernel "$EXTRACTED/partitions/kernel.bin" \
-    -append "console=ttySAC0 mem=64M root=/dev/mtdblock2 rootfstype=cramfs init=/linuxrc" \
-    $NAND_OPTION \
-    -serial "file:/tmp/ser_$(date +%s).txt" \
-    -monitor stdio \
+echo "[run_qemu] Starting QEMU (versatilepb, ARM926, ${RAM_MB} MB RAM)..."
+exec qemu-system-arm \
+    -M versatilepb \
+    -cpu arm926 \
+    -m "$RAM_MB" \
+    -kernel "$KERNEL" \
+    -initrd "$INITRAMFS" \
+    -append "console=ttyAMA0,115200 rdinit=/init" \
+    -drive "file=$ROOTFS_IMG,format=raw,if=scsi" \
+    -nographic \
     -no-reboot
